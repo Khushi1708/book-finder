@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Book Finder</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f0f8;--card:#fff;--ink:#251b3d;--accent:#6a3fc4}
+@media (prefers-color-scheme:dark){:root{--bg:#171225;--card:#241d38;--ink:#eeeaf8;--accent:#b89cff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.5 system-ui,sans-serif}
+main{width:min(100% - 2rem,70rem);margin:2rem auto}
+form,.controls{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin-bottom:1rem}
+input,select,button{font:inherit;padding:.55rem;border:2px solid var(--accent);border-radius:6px;background:var(--card);color:var(--ink)}
+#query{flex:1;min-width:12rem}
+input[type=number]{width:7rem}
+:focus-visible{outline:3px solid #e8890c;outline-offset:2px}
+#results{display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));list-style:none;padding:0}
+#results li{background:var(--card);border-radius:8px;padding:.75rem;overflow-wrap:anywhere}
+.cover{width:100%;aspect-ratio:2/3;object-fit:cover;display:grid;place-items:center;background:var(--bg);border-radius:4px}
+h2{font-size:1rem;margin:.5rem 0 .25rem}
+p{margin:.25rem 0}
+</style>
+</head>
+<body>
+<main>
+<h1>Book Finder</h1>
+<form id="form" role="search">
+ <input id="query" type="search" aria-label="Search books" placeholder="Title, author or subject" required>
+ <button>Search</button>
+</form>
+<div class="controls">
+ <label>Sort <select id="sort"><option value="">Best match</option><option value="new">Newest first</option><option value="old">Oldest first</option></select></label>
+ <label>From year <input id="from" type="number"></label>
+ <label>To year <input id="to" type="number"></label>
+</div>
+<p id="status" role="status">Search for a book to begin.</p>
+<ul id="results"></ul>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let books = [], controller, loaded = false;
+
+async function search(query) {
+  controller?.abort();               // drop the older search if it is still running
+  const current = controller = new AbortController();
+  const timer = setTimeout(() => current.abort(), 15000);
+  books = []; loaded = false;
+  $('results').replaceChildren();
+  $('status').textContent = 'Loading…';
+  try {
+    const params = new URLSearchParams({ q: query, fields: 'title,author_name,first_publish_year,cover_i', limit: 40 });
+    const response = await fetch('https://openlibrary.org/search.json?' + params, { signal: current.signal });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const data = await response.json();
+    if (current !== controller) return;
+    books = data.docs;
+    loaded = true;
+    render();
+  } catch {
+    if (current === controller) $('status').textContent = 'The search failed. Check your connection and try again.';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function render() {
+  if (!loaded) return;
+  const from = Number($('from').value) || null;
+  const to = Number($('to').value) || null;
+  const sort = $('sort').value;
+  const shown = books.filter(b => {
+    const y = b.first_publish_year;
+    if (from === null && to === null) return true;
+    return y !== undefined && (from === null || y >= from) && (to === null || y <= to);
+  });
+  if (sort) shown.sort((a, b) => {
+    const x = a.first_publish_year, y = b.first_publish_year;
+    if (x === undefined || y === undefined) return (x === undefined) - (y === undefined); // unknown years last
+    return sort === 'new' ? y - x : x - y;
+  });
+  $('results').replaceChildren(...shown.map(card));
+  $('status').textContent = !books.length ? 'No books matched that search.'
+    : !shown.length ? 'No books in that year range. Widen the years.'
+    : 'Showing ' + shown.length + ' of ' + books.length + ' results.';
+}
+
+function el(tag, props) { return Object.assign(document.createElement(tag), props); }
+
+function card(book) {
+  const li = el('li');
+  const placeholder = () => el('div', { className: 'cover', textContent: 'No cover' });
+  let cover = placeholder();
+  if (book.cover_i) {
+    cover = el('img', { className: 'cover', loading: 'lazy', alt: 'Cover of ' + book.title,
+      src: 'https://covers.openlibrary.org/b/id/' + book.cover_i + '-M.jpg' });
+    cover.onerror = () => cover.replaceWith(placeholder());
+  }
+  li.append(cover,
+    el('h2', { textContent: book.title }),
+    el('p', { textContent: book.author_name?.join(', ') || 'Unknown author' }),
+    el('p', { textContent: book.first_publish_year ? 'First published ' + book.first_publish_year : 'Year unknown' }));
+  return li;
+}
+
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  const query = $('query').value.trim();
+  if (query) search(query);
+});
+for (const id of ['sort', 'from', 'to']) $(id).addEventListener('input', render);
+</script>
+</body>
+</html>
